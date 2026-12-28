@@ -1,0 +1,4 @@
+# dsh-persistent-jobs bundle patch
+- insert:
+    - id: dsh-persistent-jobs
+      name: dsh-persistent-jobs
