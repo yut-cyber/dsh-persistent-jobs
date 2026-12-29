@@ -50,5 +50,5 @@
     "check": "node --check index.js && node --check client.js && node --check runner.js && node --check lib/paths.js && node --check lib/io.js && node --check lib/profiles.js && node --check lib/managed-backend.js && node --check lib/systemd.js && node --check lib/macos.js && node --check lib/windows.js && node --check lib/backend.js && node --check lib/panel-api.js"
   },
   "type": "module",
-  "version": "0.2.2"
+  "version": "0.2.3"
 }
