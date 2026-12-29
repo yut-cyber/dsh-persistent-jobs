@@ -56,6 +56,21 @@ Job states: `starting / running / stopping / completed / failed / stopped /
 unknown`. `unknown` means no verified final result exists (e.g. SIGKILL,
 crash, power loss) and must not be read as success or failure.
 
+
+## Live panel (0.2.1)
+
+The web client registers a floating panel in the `shell.overlay` slot
+(bottom-right, collapsible). It polls the host bridge
+`/api/dsh-persistent-jobs` (registered on `ctx.webServer` when present;
+headless profiles simply skip it) every 2s while expanded / 5s collapsed
+and shows each job's status, elapsed duration, and — on click — a live
+log tail. Stopping from the panel is a two-step confirmation
+(Stop → Confirm stop) and only ever stops jobs in this plugin's own
+registry; starting jobs still goes through `persistent_run` with its
+approval flow. The panel follows the DSH theme via `--dsw-alias-*`
+tokens. If the bridge is unavailable the panel says so instead of
+showing stale data.
+
 ## Configuration
 
 Profiles are trusted, operator-managed configuration. The plugin only runs
@@ -84,7 +99,7 @@ Job records, submission record, exit result, and output log live under
 `~/.local/state/dsh-persistent-jobs/jobs/<job-id>/` (Linux/macOS) or
 `%LOCALAPPDATA%\dsh-persistent-jobs\state\jobs\<job-id>\` (Windows). JSON
 records are written atomically (temp file + fsync + rename), one directory per
-job. Logs are not rotated in 0.2.0 — watch disk space on long jobs. Do not put
+job. Logs are not rotated in 0.2.x — watch disk space on long jobs. Do not put
 API keys or passwords in `argv` or profile `env`.
 
 ## Install
@@ -120,6 +135,7 @@ user, worker Job Object creation + full process-tree reclaim on stop, and
    failure profile records a non-zero exit code, readable after the OS unit
    itself has been collected.
 8. Nothing auto-starts at logon/boot; no auto-restart after a crash.
+9. Panel: badge counts running jobs, durations tick, log tail updates, Stop requires the second confirmation click.
 
 ## License
 

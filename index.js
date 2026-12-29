@@ -15,6 +15,8 @@ import {
   stopJob,
 } from './lib/backend.js'
 
+import { registerPanelApi } from './lib/panel-api.js'
+
 import {
   errorMessage,
   validateJobId,
@@ -71,6 +73,8 @@ export function apply(ctx) {
   ) {
     return
   }
+
+  registerPanelApi(ctx)
 
   const pending = new Map()
 
