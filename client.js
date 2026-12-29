@@ -30,8 +30,13 @@ window.__ModuleLoader__.load({
 
       var refresh = React.useCallback(function () {
         return fetch(API + '/jobs?limit=20', { credentials: 'same-origin' })
-          .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
-          .then(function (d) { setState({ jobs: d.jobs || [], error: null, loading: false }) })
+          .then(function (r) {
+            return r.json().catch(function () { return {} }).then(function (d) {
+              if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status))
+              return d
+            })
+          })
+          .then(function (d) { setState({ jobs: d.jobs || [], error: d.error || null, loading: false }) })
           .catch(function (e) { setState(function (p) { return { jobs: p.jobs, error: String(e.message || e), loading: false } }) })
       }, [])
 
@@ -124,7 +129,7 @@ window.__ModuleLoader__.load({
 
       return h('div', { style: box }, header,
         state.error && h('div', { style: { padding: '4px 12px 8px', color: '#d9534f' } },
-          'Panel bridge unavailable: ' + state.error),
+          state.error),
         !state.jobs.length && !state.error && h('div',
           { style: { padding: '4px 12px 10px', opacity: .7 } },
           state.loading ? 'Loading…' : 'No persistent jobs yet. Ask the agent to start a configured profile.'),

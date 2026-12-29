@@ -145,7 +145,7 @@ if ($Operation -eq "start") {
     $action.WorkingDirectory = $Directory
 
     $action.Arguments = (
-        "-NoProfile -NonInteractive -File " +
+        "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " +
         (Quote-PathArgument $Worker) +
         " -Node " +
         (Quote-PathArgument $Node) +
