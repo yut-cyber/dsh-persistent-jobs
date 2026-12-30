@@ -1,3 +1,5 @@
+![dsh-persistent-jobs — Long tasks that survive closing DSH](assets/banner.png)
+
 # dsh-persistent-jobs
 
 **Long tasks that survive closing DSH.**
