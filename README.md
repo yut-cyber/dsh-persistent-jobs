@@ -1,86 +1,64 @@
 # dsh-persistent-jobs
 
-**Cross-session persistent jobs for DeepSeek Harness: start a long task today, close DSH, come back tomorrow and let the agent check on it.**
+**Long tasks that survive closing DSH.**
 
-DSH runs local commands inside its own managed subprocess scope (a systemd
-transient scope on Linux, a Job Object on Windows). `setsid`/`nohup`/
-`Start-Process` cannot reliably escape that management, so closing DSH kills
-every descendant — including background training jobs. This plugin hands
-explicitly-chosen long tasks to an independent OS-managed service instead, and
-keeps a persistent registry so later sessions can discover, inspect, and stop
-them.
+Start a training job, a data pipeline, or any long-running command from
+DeepSeek Harness, close DSH, come back tomorrow, and ask the agent how it
+went. The job keeps running in the background, and its status, logs, and
+exit result are still there when you return.
 
-## How is this different from background mode?
+> 中文简介：让长任务在关闭 DSH 后继续运行。任务由操作系统托管，
+> 重新打开 DSH 后可以查看状态、日志，也可以手动停止。
 
-| Mode | Lifecycle |
-|---|---|
-| Foreground | Current tool call |
-| Background (`run_in_background`) | DSH host / session — dies when DSH exits |
-| **Persistent (this plugin)** | Independent OS-managed service — survives DSH exit |
+## Why this exists
 
-Ordinary bash is never intercepted. Persistent execution is explicit,
-confirmation-gated, and only runs operator-configured task profiles
-(`profiles.json`) — never arbitrary model-generated host commands. Detaching
-from the DSH lifecycle does not detach from sandbox policy: no sudo/admin, no
-automatic Linger, no credential inheritance.
+DSH runs local commands inside its own managed process scope. When DSH
+exits, everything it started exits with it — including background jobs
+started with `nohup`, `setsid`, or `Start-Process`. That is fine for
+short commands, but painful for model training and other jobs that run
+for hours.
 
-## Platforms
-
-One unified backend interface (`probe/start/status/logs/stop/list/load`),
-dispatched by platform in `lib/backend.js`:
+This plugin hands a job you explicitly approve to the operating system
+instead:
 
 | | Linux | Windows | macOS |
 |---|---|---|---|
-| Backend | systemd user transient service | Task Scheduler on-demand task + worker Job Object | launchd user GUI-domain agent |
-| Survives DSH exit | yes (mechanism verified) | designed, **pending real-machine test** | designed, **pending real-machine test** |
-| Process-tree reclaim | cgroup (`KillMode=control-group`) | worker Job Object (`KILL_ON_JOB_CLOSE`); refuses to start if it cannot be established | launchd process group |
-| Survives logout | only with `Linger=yes` (never enabled automatically) | not promised (InteractiveToken, no stored password) | not promised (GUI session) |
-| Survives reboot / auto-restart / checkpoint resume | no | no | no |
+| Managed by | systemd user service | Task Scheduler + Job Object | launchd user agent |
+| Survives closing DSH | Yes | Yes | Yes |
+| Survives logout | Only with `Linger=yes` | Not promised | Not promised |
+| Survives reboot | No | No | No |
+| Auto-restart on crash | No | No | No |
 
-Windows does not use `CREATE_BREAKAWAY_FROM_JOB` and does not modify DSH's own
-Job Object: the Task Scheduler service starts the task independently, then the
-worker (`lib/windows/worker.ps1`) creates its own Job Object to manage the
-process tree. If that management scope cannot be established, the job refuses
-to start rather than running unmanaged. No triggers are created, so nothing
-starts at logon or boot.
+Ordinary commands are never intercepted. Only jobs you start through
+this plugin become persistent.
 
-## Tools
+## Install
 
-- `persistent_run` — start a configured profile (`profile`, optional `name`); requires human approval
-- `persistent_list` — list jobs across sessions + configured profiles
-- `persistent_status` — status and durable exit result by job id
-- `persistent_logs` — bounded tail of a job log
-- `persistent_stop` — stop the whole managed process range; requires human approval
+Requires Node.js 22 or newer and a DSH build with tool approval support.
 
-Job states: `starting / running / stopping / completed / failed / stopped /
-unknown`. `unknown` means no verified final result exists (e.g. SIGKILL,
-crash, power loss) and must not be read as success or failure.
+```bash
+dsh plugin --profile web add github:yut-cyber/dsh-persistent-jobs
+dsh --profile web --dump-config
+```
 
+The second command should list `dsh-persistent-jobs`. Restart DSH after
+installing so the tools and the live panel load.
 
-## Live panel (0.2.1)
+## Quick start
 
-The web client registers a floating panel in the `shell.overlay` slot
-(bottom-right, collapsible). It polls the host bridge
-`/api/dsh-persistent-jobs` (registered on `ctx.webServer` when present;
-headless profiles simply skip it) every 2s while expanded / 5s collapsed
-and shows each job's status, elapsed duration, and — on click — a live
-log tail. Stopping from the panel is a two-step confirmation
-(Stop → Confirm stop) and only ever stops jobs in this plugin's own
-registry; starting jobs still goes through `persistent_run` with its
-approval flow. The panel follows the DSH theme via `--dsw-alias-*`
-tokens. If the bridge is unavailable the panel says so instead of
-showing stale data.
+Persistent jobs are defined by **profiles** — commands you write down in
+advance. The agent can only start a profile you configured; it cannot
+invent a host command on its own. Starting and stopping a job always
+asks for your approval first.
 
-## Configuration
+### 1. Create the profile file
 
-Profiles are trusted, operator-managed configuration. The plugin only runs
-profiles listed here, with absolute executable and working-directory paths,
-no shell expansion, and a minimal allow-listed environment.
-
-| Platform | `profiles.json` location |
+| Platform | File |
 |---|---|
-| Linux / macOS | `~/.config/dsh-persistent-jobs/profiles.json` (mode `0600`, dir `0700`) |
-| Windows | `%LOCALAPPDATA%\dsh-persistent-jobs\config\profiles.json` (ACL checked, never auto-modified) |
+| Linux / macOS | `~/.config/dsh-persistent-jobs/profiles.json` |
+| Windows | `%LOCALAPPDATA%\dsh-persistent-jobs\config\profiles.json` |
+
+Linux / macOS example:
 
 ```json
 {
@@ -88,54 +66,134 @@ no shell expansion, and a minimal allow-listed environment.
   "profiles": {
     "train-model": {
       "cwd": "/home/alice/project",
-      "argv": ["/home/alice/project/.venv/bin/python", "/home/alice/project/train.py", "--epochs", "100"],
-      "env": { "CUDA_VISIBLE_DEVICES": "0", "PYTHONUNBUFFERED": "1" }
+      "argv": [
+        "/home/alice/project/.venv/bin/python",
+        "/home/alice/project/train.py",
+        "--epochs", "100"
+      ],
+      "env": {
+        "CUDA_VISIBLE_DEVICES": "0",
+        "PYTHONUNBUFFERED": "1"
+      }
     }
   }
 }
 ```
 
-Job records, submission record, exit result, and output log live under
-`~/.local/state/dsh-persistent-jobs/jobs/<job-id>/` (Linux/macOS) or
-`%LOCALAPPDATA%\dsh-persistent-jobs\state\jobs\<job-id>\` (Windows). JSON
-records are written atomically (temp file + fsync + rename), one directory per
-job. Logs are not rotated in 0.2.x — watch disk space on long jobs. Do not put
-API keys or passwords in `argv` or profile `env`.
+Windows example:
 
-## Install
-
-```bash
-dsh plugin --profile web add github:yut-cyber/dsh-persistent-jobs
-dsh --profile web --dump-config   # should list the dsh-persistent-jobs entry
+```json
+{
+  "allowHostExecution": true,
+  "profiles": {
+    "train-model": {
+      "cwd": "C:\\Users\\alice\\project",
+      "argv": [
+        "C:\\Users\\alice\\project\\.venv\\Scripts\\python.exe",
+        "C:\\Users\\alice\\project\\train.py",
+        "--epochs", "100"
+      ],
+      "env": {
+        "PYTHONUNBUFFERED": "1"
+      }
+    }
+  }
+}
 ```
 
-Requirements: Node.js ≥ 22, DSH with `defineTool` + `tools/pre-execute`
-approval support, a non-root/non-admin user account, and a running systemd
-user manager (Linux) / Task Scheduler (Windows) / launchd GUI domain (macOS).
+Rules that matter:
 
-## Acceptance checklist
+- `allowHostExecution` must be `true`, otherwise nothing runs.
+- The executable (`argv[0]`) and `cwd` must be absolute paths.
+- There is no shell: no pipes, redirects, or variable expansion.
+  Write the command as an argument list, as above.
+- Only a small allow-list of environment variables can be set
+  (`PATH`, `LANG`, `CUDA_VISIBLE_DEVICES`, thread counts, Hugging Face
+  cache paths, and a few others). Do not put API keys or passwords in
+  `argv` or `env`.
+- On Linux/macOS keep the file private (`chmod 600`, directory `700`).
+  On Windows the file's ACL is checked and never modified for you.
 
-Run these on each platform before trusting it with real training. Windows and
-macOS backends are **not yet verified on real machines** — the three
-highest-risk checks are Task Scheduler registration permission for the current
-user, worker Job Object creation + full process-tree reclaim on stop, and
-`launchctl print` output parsing on the target macOS version.
+### 2. Start a job
 
-1. All JS files pass `npm run check`; plugin appears in `dsh --dump-config`.
-2. `persistent_list` returns jobs and configured profiles.
-3. Rejecting the approval creates no service/task/agent.
-4. A smoke profile (prints ticks, spawns a child process) starts and logs grow.
-5. Closing DSH leaves the job running; reopening DSH rediscovers it via
-   `persistent_list` and `persistent_logs` shows new output.
-6. `persistent_stop` terminates the job **and its child processes**
-   (Linux: `systemctl --user status dsh-pjob-<id>.service`;
-   Windows: `Get-ScheduledTask -TaskName "DSH-PJOB-*"` and no orphan child;
-   macOS: `launchctl print gui/$(id -u)/<label>` gone).
-7. A success profile records `{"status":"completed","exitCode":0}` and a
-   failure profile records a non-zero exit code, readable after the OS unit
-   itself has been collected.
-8. Nothing auto-starts at logon/boot; no auto-restart after a crash.
-9. Panel: badge counts running jobs, durations tick, log tail updates, Stop requires the second confirmation click.
+Ask the agent in plain language, for example:
+
+> Start the `train-model` profile as a persistent job.
+
+DSH shows an approval prompt with the exact command and directory.
+Nothing starts until you approve. You can give the job a display name
+so it is easy to recognise later.
+
+### 3. Close DSH, come back, check
+
+The job keeps running. In any later DSH session you can ask:
+
+> List my persistent jobs. / Show the logs of that job. / Stop it.
+
+Or use the **live panel**: a small floating panel in the bottom-right
+of the DSH web client showing each job's status and elapsed time.
+Click a job to see its latest log lines. Stopping from the panel asks
+for a second confirmation click, and the panel only ever touches jobs
+in this plugin's own registry.
+
+## Tools
+
+| Tool | What it does | Approval |
+|---|---|---|
+| `persistent_run` | Start a configured profile | Required |
+| `persistent_list` | List jobs, backend status, and profiles | — |
+| `persistent_status` | Status and exit result of one job | — |
+| `persistent_logs` | Latest log output of one job | — |
+| `persistent_stop` | Stop a job and its child processes | Required |
+
+Job states: `starting`, `running`, `stopping`, `completed`, `failed`,
+`stopped`, `unknown`. `unknown` means there is no verified final result
+(for example after a power loss) — it is neither success nor failure.
+
+Job records and logs are kept under
+`~/.local/state/dsh-persistent-jobs/jobs/` on Linux/macOS and
+`%LOCALAPPDATA%\dsh-persistent-jobs\state\jobs\` on Windows. Logs are
+not rotated yet, so very chatty jobs can use real disk space.
+
+## Safety model
+
+- **You define what can run.** Only profiles in your `profiles.json`.
+- **You approve every start and stop.** The approval shows the exact
+  command before anything happens.
+- **No privilege escalation.** Jobs run as your normal user account.
+  No sudo/admin, no stored passwords, no automatic `Linger`.
+- **Nothing starts by itself.** No logon/boot triggers, no restart
+  after a crash or reboot. If the machine reboots, the job is gone and
+  its record says so honestly.
+- **Stopping reclaims the whole process tree**, not just the parent.
+
+## Platform status
+
+Honest status as of v0.2.3:
+
+- **Linux** — mechanism verified end to end.
+- **Windows / macOS** — implemented and syntax-checked, still being
+  verified on real machines. If you try it, the checklist below is the
+  fastest way to confirm your setup, and issue reports with your DSH
+  version and the exact error are very welcome.
+
+## Test checklist
+
+Before trusting it with a real overnight job, run through this once
+with a harmless profile (for example a script that prints a line every
+few seconds and spawns a child process):
+
+1. `dsh --profile web --dump-config` lists `dsh-persistent-jobs`.
+2. `persistent_list` shows your profile and a healthy backend.
+3. Rejecting the start approval creates no job.
+4. Approving starts the job; logs grow in `persistent_logs` and in
+   the live panel.
+5. Close DSH completely. The job keeps running. Reopen DSH and find
+   it again with `persistent_list`.
+6. Stop it from the panel (two clicks) or with `persistent_stop`;
+   confirm the child processes are gone too.
+7. A job that finishes on its own records `completed` with exit code
+   `0`; a failing one records `failed` with its exit code.
 
 ## License
 
